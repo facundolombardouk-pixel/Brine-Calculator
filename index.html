@@ -1,0 +1,21 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#101416"><meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Brine">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icons/apple-180.png"><link rel="icon" href="icons/192.png">
+<link rel="stylesheet" href="styles.css"><title>Brine Calculator</title></head><body>
+<main>
+<header><h1>Brine Calculator</h1><button id="install">Instalar</button></header>
+<nav><button data-mode="a">Diluir salmuera</button><button data-mode="b">Desde cero</button></nav>
+<section id="out" aria-live="polite"></section>
+<section id="inputs"></section>
+<p id="note" role="note" hidden></p>
+<div class="actions"><button id="copy">Copiar resultados</button><button id="reset">Restablecer</button></div>
+<p id="offline"></p>
+</main>
+<dialog id="help"><h2>Instalar en tu teléfono</h2>
+<p><b>iPhone (Safari):</b> tocá Compartir (puede estar dentro del menú ⋯) y elegí “Añadir a pantalla de inicio”.</p>
+<p><b>Android (Chrome):</b> abrí el menú ⋮ y elegí “Instalar aplicación” o “Añadir a pantalla principal”.</p>
+<form method="dialog"><button>Cerrar</button></form></dialog>
+<script src="calc.js"></script><script src="app.js"></script></body></html>
