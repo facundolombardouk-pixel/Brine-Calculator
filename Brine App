@@ -1,0 +1,140 @@
+// Al cambiar cualquier archivo, subí el número de versión
+const CACHE='brine-v1';
+const FILES=['./','index.html','styles.css','calc.js','app.js','manifest.json','fonts/manrope.woff2','icons/192.png','icons/512.png','icons/maskable-512.png','icons/apple-180.png'];
+self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'}))))));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n.startsWith('brine-')&&n!==CACHE).map(n=>caches.delete(n)))).then(()=>clients.claim())));
+self.addEventListener('fetch',e=>{if(e.request.method==='GET')e.respondWith(caches.open(CACHE).then(c=>c.match(e.request,{ignoreSearch:true})).then(r=>r||fetch(e.request)))});
+
+const DEF={a:{c1:'20',c2:'2',v:'5'},b:{c2:'2',v:'5'}}, KEY='brine-v1';
+const copyOf=o=>JSON.parse(JSON.stringify(o));
+let mode='a', state=copyOf(DEF), text='';
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s){mode=s.mode==='b'?'b':'a';Object.assign(state.a,s.state.a);Object.assign(state.b,s.state.b)}}catch(e){}
+const $=id=>document.getElementById(id), PCT=[1,2,3,5,8,10,15,20], VOL=[1,2,3,5,10,20];
+const LABEL={c1:'Salmuera que tenés',c2:'Concentración que querés',v:'Volumen final'};
+const fmt=n=>n.toLocaleString('es-AR',{maximumFractionDigits:n<1?2:n<100?1:0});
+const liquid=l=>l<1?fmt(l*1000)+' ml':l.toLocaleString('es-AR',{maximumFractionDigits:3})+' L';
+function build(){
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+  $('inputs').innerHTML=Object.keys(DEF[mode]).map(k=>{const u=k==='v'?'L':'%';
+    return `<div class="field"><label for="${k}">${LABEL[k]}</label><div class="box"><input id="${k}" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off"><b>${u}</b></div><div class="chips ${k==='v'?'vol':''}">${(k==='v'?VOL:PCT).map(n=>`<button data-k="${k}" data-n="${n}">${n}${u==='%'?' %':' L'}</button>`).join('')}</div></div>`}).join('');
+  for(const k in DEF[mode]) $(k).value=state[mode][k];
+  update();
+}
+function update(){
+  const s=state[mode], c1=num(s.c1), c2=num(s.c2), v=num(s.v), r=calc(mode,c1,c2,v);
+  document.querySelectorAll('[data-k]').forEach(b=>b.setAttribute('aria-pressed',num(s[b.dataset.k])===+b.dataset.n));
+  const warn=r.error?'':solubilityWarning(mode,c1,c2);
+  $('note').textContent=warn;$('note').hidden=!warn;$('copy').disabled=!!r.error;
+  if(r.error){text='';$('out').innerHTML=`<div class="result"><p>${r.error}</p></div>`}
+  else{
+    const title=mode==='a'?'Salmuera base necesaria':'Sal necesaria', main=mode==='a'?liquid(r.base):fmt(r.salt)+' g';
+    const water=mode==='a'&&c1===c2?'Agua: no hace falta':'Agua: completar hasta '+liquid(v);
+    const end=`Volumen final: ${liquid(v)}, concentración: ${fmt(c2)} %`;
+    $('out').innerHTML=`<div class="result"><span>${title}</span><strong>${main}</strong><p>${water}</p><small>${end}</small></div>`;
+    text=['BRINE CALCULATOR',mode==='a'?`Salmuera original: ${fmt(c1)} %`:'',`${title}: ${main}`,water,end,warn].filter(Boolean).join('\n');
+  }
+  try{localStorage.setItem(KEY,JSON.stringify({mode,state}))}catch(e){}
+}
+let prompt_;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e});
+if(matchMedia('(display-mode: standalone)').matches||navigator.standalone||window.Capacitor) $('install').hidden=true;
+addEventListener('appinstalled',()=>$('install').hidden=true);
+document.addEventListener('input',e=>{state[mode][e.target.id]=e.target.value;update()});
+document.addEventListener('focusin',e=>{if(e.target.tagName==='INPUT'){const i=e.target;setTimeout(()=>{i.select();i.scrollIntoView({block:'center'})},300)}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.target.blur()});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.k){state[mode][b.dataset.k]=b.dataset.n;$(b.dataset.k).value=b.dataset.n;update()}
+  else if(b.dataset.mode){mode=b.dataset.mode;build()}
+  else if(b.id==='reset'){state[mode]=copyOf(DEF[mode]);build()}
+  else if(b.id==='install'){if(prompt_){prompt_.prompt();prompt_=null}else $('help').showModal()}
+  else if(b.id==='copy'){
+    let ok=true;
+    try{await navigator.clipboard.writeText(text)}catch(err){const t=document.createElement('textarea');t.value=text;document.body.append(t);t.select();ok=document.execCommand('copy');t.remove()}
+    b.textContent=ok?'Copiado':'No se pudo copiar';setTimeout(()=>b.textContent='Copiar resultados',1500);
+  }
+});
+build();
+if('serviceWorker' in navigator&&!window.Capacitor){
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>$('offline').textContent='Lista para usar sin conexión').catch(()=>{});
+}
+
+// Lógica pura, sin interfaz. Convención: 1 % p/v = 10 g de sal por litro de solución final.
+const SOLUBILITY_NOTICE = 30; // %: umbral de AVISO, no de bloqueo (depende de temperatura y tipo de sal)
+function num(s){s=String(s).trim().replace(',','.');return /^(\d+\.?\d*|\.\d+)$/.test(s)?Number(s):NaN}
+// Validación matemática: es la única que impide calcular
+function calc(mode,c1,c2,v){
+  const need = mode==='a' ? [c1,c2,v] : [c2,v];
+  if(need.some(x=>!Number.isFinite(x))) return {error:'Completá todos los campos con números.'};
+  if(need.some(x=>x<=0)) return {error:'Los valores tienen que ser mayores que cero.'};
+  if(mode==='a'){
+    if(c2>c1) return {error:'No se puede lograr agregando solo agua: la concentración final es mayor que la original.'};
+    return {base:c2*v/c1};
+  }
+  return {salt:v*c2*10};
+}
+// Advertencia de solubilidad, independiente del cálculo
+function solubilityWarning(mode,c1,c2){
+  const top = mode==='a' ? Math.max(c1,c2) : c2;
+  return top>SOLUBILITY_NOTICE ? 'Atención: concentración cercana o superior a la saturación. Puede quedar sal sin disolver; el límite depende de la temperatura y del tipo de sal.' : '';
+}
+if(typeof module!=='undefined') module.exports={num,calc,solubilityWarning};
+
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#101416"><meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Brine">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icons/apple-180.png"><link rel="icon" href="icons/192.png">
+<link rel="stylesheet" href="styles.css"><title>Brine Calculator</title></head><body>
+<main>
+<header><h1>Brine Calculator</h1><button id="install">Instalar</button></header>
+<nav><button data-mode="a">Diluir salmuera</button><button data-mode="b">Desde cero</button></nav>
+<section id="out" aria-live="polite"></section>
+<section id="inputs"></section>
+<p id="note" role="note" hidden></p>
+<div class="actions"><button id="copy">Copiar resultados</button><button id="reset">Restablecer</button></div>
+<p id="offline"></p>
+</main>
+<dialog id="help"><h2>Instalar en tu teléfono</h2>
+<p><b>iPhone (Safari):</b> tocá Compartir (puede estar dentro del menú ⋯) y elegí “Añadir a pantalla de inicio”.</p>
+<p><b>Android (Chrome):</b> abrí el menú ⋮ y elegí “Instalar aplicación” o “Añadir a pantalla principal”.</p>
+<form method="dialog"><button>Cerrar</button></form></dialog>
+<script src="calc.js"></script><script src="app.js"></script></body></html>
+
+{"name":"Brine Calculator","short_name":"Brine","lang":"es","id":"./","start_url":"./","scope":"./","display":"standalone","orientation":"portrait","background_color":"#101416","theme_color":"#101416",
+"icons":[{"src":"icons/192.png","sizes":"192x192","type":"image/png"},{"src":"icons/512.png","sizes":"512x512","type":"image/png"},{"src":"icons/maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}
+
+@font-face{font-family:Manrope;src:url(fonts/manrope.woff2) format("woff2");font-weight:200 800;font-display:swap}
+:root{color-scheme:dark;--bg:#101416;--card:#20292b;--s2:#293436;--ink:#fff;--mute:#aab5b4;--acc:#83d6c6;--line:#394244}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg);scroll-padding-top:200px}
+body{margin:0;color:var(--ink);font:16px/1.4 Manrope,system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:520px;margin:auto;padding:8px 14px 20px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+h1{font-size:1.15rem;font-weight:800;margin:0}h2{font-size:1.1rem}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--s2);font-weight:600;touch-action:manipulation;cursor:pointer}
+button:disabled{opacity:.4}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:800}
+#install{padding:0 14px}
+nav,.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#out{position:sticky;top:env(safe-area-inset-top);z-index:2;background:var(--bg);padding:8px 0}
+.result{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.result span{color:var(--mute);font-size:.85rem}
+.result strong{display:block;font-size:2.7rem;font-weight:800;color:var(--acc);line-height:1.15;overflow-wrap:anywhere}
+.result p{margin:2px 0;font-weight:700}.result small{color:var(--mute)}
+.field{margin:12px 0 16px}label{display:block;color:var(--mute);font-weight:600;margin-bottom:6px}
+.box{display:flex;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding-right:16px}
+.box:focus-within{border-color:var(--acc)}
+.box input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;font-size:1.8rem;font-weight:700;padding:6px 14px}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}.chips.vol{grid-template-columns:repeat(6,1fr)}
+#note{border:1px solid var(--acc);border-radius:12px;padding:12px}
+#offline{text-align:center;color:var(--mute);font-size:.8rem}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;max-width:min(90vw,420px)}
+dialog::backdrop{background:#000b}
+[hidden]{display:none!important}
+@media(max-height:520px){#out{position:static}html{scroll-padding-top:0}}
+@media(min-width:820px){main{max-width:920px;display:grid;grid-template-columns:1fr 1fr;column-gap:24px;align-content:start}
+header,nav{grid-column:1/-1}#inputs{grid-column:1;grid-row:3/span 4}#out,#note,.actions,#offline{grid-column:2}#out{align-self:start}}
